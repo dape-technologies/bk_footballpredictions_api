@@ -1,10 +1,11 @@
 from datetime import timedelta
+from uuid import uuid4
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APITestCase
 from accounts.models import User
-from .models import Package, Purchase, JourneyEvent, WebVitalSample
+from .models import JourneyEvent, Package, Purchase, SubscriptionPlan, WebVitalSample
 
 
 class OperationsTests(APITestCase):
@@ -29,6 +30,26 @@ class OperationsTests(APITestCase):
 
     def test_client_cannot_invent_confirmed_payments(self):
         self.assertEqual(self.client.post("/api/v1/telemetry/", {"kind": "payment_confirmed", "package_id": self.package.pk}, format="json").status_code, 400)
+
+    def test_weekly_offer_events_validate_deduplicate_and_respect_opt_out(self):
+        url = "/api/v1/telemetry/"
+        SubscriptionPlan.objects.filter(key="weekly").update(is_active=True)
+        payload = {"kind": "weekly_offer_view", "event_id": str(uuid4())}
+        self.assertEqual(self.client.post(url, {**payload, "event_id": "bad"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, payload, format="json", HTTP_DNT="1").status_code, 204)
+        self.assertFalse(JourneyEvent.objects.filter(kind="weekly_offer_view").exists())
+        for _ in range(2):
+            self.assertEqual(self.client.post(url, payload, format="json", HTTP_USER_AGENT="Android").status_code, 204)
+        self.assertEqual(JourneyEvent.objects.filter(kind="weekly_offer_view", device="mobile").count(), 1)
+        self.assertEqual(self.client.post(url, {**payload, "kind": "weekly_offer_cta"}, format="json").status_code, 204)
+        self.assertEqual(self.client.post(url, {**payload, "kind": "weekly_payment_confirmed"}, format="json").status_code, 400)
+        self.client.force_login(self.member)
+        self.member.groups.add(Group.objects.get_or_create(name="Developer")[0])
+        report = self.client.get("/api/v1/operations/report/").data["weekly"]
+        self.assertEqual(report["totals"]["offer_views"], 1)
+        self.assertEqual(report["totals"]["offer_clicks"], 1)
+        self.assertEqual(report["totals"]["confirmed_payments"], 0)
+        self.assertEqual(report["by_device"][0]["offer_views"], 1)
 
     def test_web_vitals_validate_values_and_deduplicate_samples(self):
         url = "/api/v1/telemetry/"

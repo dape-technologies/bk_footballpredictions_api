@@ -37,7 +37,7 @@ class WeeklySubscriptionTests(APITestCase):
 
     def create_order(self):
         self.client.force_login(self.customer)
-        response = self.client.post("/api/v1/me/subscriptions/", {}, format="json")
+        response = self.client.post("/api/v1/me/subscriptions/", {}, format="json", HTTP_USER_AGENT="Android")
         self.assertEqual(response.status_code, 201)
         return SubscriptionOrder.objects.get(pk=response.data["id"])
 
@@ -87,6 +87,19 @@ class WeeklySubscriptionTests(APITestCase):
         self.assertEqual(access.status_code, 200)
         self.assertEqual(access.data["url"], self.weekly.betslip_link)
         self.assertEqual(payment.product_name, self.plan.name)
+
+    def test_report_counts_server_confirmed_orders_and_keeps_legacy_device_unknown(self):
+        paid, _, _ = self.pay_order()
+        self.assertEqual(paid.checkout_device, "mobile")
+        SubscriptionOrder.objects.create(user=self.customer, plan=self.plan, price_snapshot=12000)
+        self.client.force_login(self.owner)
+        report = self.client.get("/api/v1/operations/report/").data["weekly"]
+        self.assertEqual(report["totals"]["orders"], 2)
+        self.assertEqual(report["totals"]["confirmed_payments"], 1)
+        self.assertEqual(report["totals"]["order_to_paid_percent"], 50)
+        devices = {row["device"]: row for row in report["by_device"]}
+        self.assertEqual(devices["mobile"]["confirmed_payments"], 1)
+        self.assertEqual(devices["unknown"]["orders"], 1)
 
     def test_early_renewal_is_blocked_and_expiry_revokes_every_route(self):
         order, _, _ = self.pay_order()

@@ -321,6 +321,8 @@ class MySubscriptionOrdersView(APIView):
         return Response(SubscriptionOrderSerializer(orders, many=True, context={"request": request}).data)
 
     def post(self, request):
+        from .analytics_services import context
+
         with transaction.atomic():
             User.objects.select_for_update().get(pk=request.user.pk)
             if active_subscription_order(request.user, lock=True):
@@ -347,6 +349,7 @@ class MySubscriptionOrdersView(APIView):
                     price_snapshot=plan.price,
                     currency_snapshot=plan.currency,
                     duration_days_snapshot=plan.duration_days,
+                    checkout_device=context(request)[0],
                 )
         record_activity(
             request,
