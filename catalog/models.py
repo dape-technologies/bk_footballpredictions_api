@@ -174,6 +174,7 @@ class SubscriptionOrder(models.Model):
     price_snapshot = models.DecimalField(max_digits=12, decimal_places=0)
     currency_snapshot = models.CharField(max_length=8, default="UGX")
     duration_days_snapshot = models.PositiveSmallIntegerField(default=7)
+    checkout_device = models.CharField(max_length=12, default="unknown")
     initiated_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(blank=True, null=True)
     access_starts_at = models.DateTimeField(blank=True, null=True, db_index=True)

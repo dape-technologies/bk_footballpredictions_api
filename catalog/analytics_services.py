@@ -3,10 +3,13 @@ import secrets
 from collections import defaultdict
 from datetime import timedelta
 
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils import timezone
 
-from .models import JourneyEvent, Payment, WebVitalSample
+from .models import JourneyEvent, Payment, SubscriptionOrder, WebVitalSample
+
+
+WEEKLY_OFFER_EVENTS = ("weekly_offer_view", "weekly_offer_cta")
 
 
 def context(request):
@@ -66,6 +69,46 @@ def funnel_report():
         "failure_categories": list(payments.exclude(failure_category="").values("failure_category").annotate(count=Count("id"))),
         "approval_note": "Relworx does not report a separate PIN approval event. Confirmed payments prove approval; approval is not separately measured.",
         "counting_note": "Unique visitor/package journeys per stage, last 30 days. Counts are observational; cross-device journeys and events before tracking began are not reconstructed."}
+
+
+def weekly_offer_report():
+    since = timezone.now() - timedelta(days=30)
+    events = JourneyEvent.objects.filter(created_at__gte=since, kind__in=WEEKLY_OFFER_EVENTS)
+    orders = SubscriptionOrder.objects.filter(plan__key="weekly").filter(
+        Q(initiated_at__gte=since) | Q(paid_at__gte=since),
+    )
+    event_counts = {
+        "offer_views": Count("visitor", distinct=True, filter=Q(kind="weekly_offer_view")),
+        "offer_clicks": Count("visitor", distinct=True, filter=Q(kind="weekly_offer_cta")),
+    }
+    order_counts = {
+        "orders": Count("pk", filter=Q(initiated_at__gte=since)),
+        "confirmed_payments": Count("pk", filter=Q(paid_at__gte=since)),
+        "orders_paid": Count("pk", filter=Q(initiated_at__gte=since, paid_at__isnull=False)),
+    }
+
+    def summarize(row):
+        row["order_to_paid_percent"] = round(row["orders_paid"] * 100 / row["orders"], 1) if row["orders"] else None
+        return row
+
+    events_by_device = {
+        row["device"]: row for row in events.values("device").annotate(**event_counts)
+    }
+    orders_by_device = {
+        row["checkout_device"]: row for row in orders.values("checkout_device").annotate(**order_counts)
+    }
+    return {
+        "from": since,
+        "totals": summarize({**events.aggregate(**event_counts), **orders.aggregate(**order_counts)}),
+        "by_device": [
+            summarize({
+                "device": device,
+                **{key: events_by_device.get(device, {}).get(key, 0) for key in event_counts},
+                **{key: orders_by_device.get(device, {}).get(key, 0) for key in order_counts},
+            })
+            for device in ("mobile", "desktop", "unknown")
+        ],
+    }
 
 
 def record_confirmation(payment):

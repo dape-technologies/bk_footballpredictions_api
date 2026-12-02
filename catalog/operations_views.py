@@ -13,8 +13,8 @@ from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from rest_framework.exceptions import ValidationError
 
 from accounts.security_views import IsPrivileged
-from .models import Package, JourneyEvent, WebVitalSample, Purchase
-from .analytics_services import record_journey, funnel_report, vital_report, context
+from .models import Package, JourneyEvent, SubscriptionPlan, WebVitalSample, Purchase
+from .analytics_services import WEEKLY_OFFER_EVENTS, record_journey, funnel_report, vital_report, context, weekly_offer_report
 
 
 class EventRateThrottle(AnonRateThrottle):
@@ -37,6 +37,16 @@ class TelemetryView(APIView):
             if not re.fullmatch(r"[a-zA-Z0-9-]{8,64}", event_id):
                 raise ValidationError({"event_id": "Invalid event identifier."})
             record_journey(request, kind, package, event_id=event_id)
+        elif kind in WEEKLY_OFFER_EVENTS:
+            event_id = str(request.data.get("event_id", "")).lower()
+            if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", event_id):
+                raise ValidationError({"event_id": "Invalid event identifier."})
+            if request.META.get("HTTP_DNT") == "1":
+                return Response(status=204)
+            if request.user.is_authenticated and request.user.notification_preferences.get("performance_measurement") is False:
+                return Response(status=204)
+            get_object_or_404(SubscriptionPlan, key="weekly", is_active=True)
+            record_journey(request, kind, event_id=f"{kind}-{event_id}")
         elif kind == "web_vital":
             if request.user.is_authenticated and request.user.notification_preferences.get("performance_measurement") is False:
                 return Response(status=204)
@@ -63,7 +73,7 @@ class OperationsReportView(APIView):
     permission_classes = [IsPrivileged]
 
     def get(self, request):
-        return Response({"funnel": funnel_report(), "web_vitals": vital_report()})
+        return Response({"funnel": funnel_report(), "web_vitals": vital_report(), "weekly": weekly_offer_report()})
 
 
 class BetslipAccessView(APIView):
