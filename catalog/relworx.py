@@ -24,6 +24,7 @@ def _authenticated_request(url, *, data=None, method="GET"):
         headers={
             "Authorization": f"Bearer {settings.RELWORX_API_KEY}",
             "Accept": "application/vnd.relworx.v2",
+            "User-Agent": "BKFootballPredictions/1.0",
             **({"Content-Type": "application/json"} if data is not None else {}),
         },
         method=method,
